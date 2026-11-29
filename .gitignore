@@ -1,5 +1,5 @@
 *~
-.psci
-bower_components
-node_modules
+.spago/
+output/
+node_modules/
 html/asteroids.js

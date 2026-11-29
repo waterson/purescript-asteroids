@@ -1,16 +1,22 @@
 {
   "name": "purescript-asteroids",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A variation of the arcade classic written for a web browser in PureScript.",
-  "main": "Gruntfile.js",
-  "devDependencies": {
-    "grunt":            "^0.4.5",
-    "grunt-purescript": "^0.5.1",
-    "http-server":      "*"
-  },
+  "private": true,
+  "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "spago bundle --module Asteroids.Main --outfile html/asteroids.js --platform browser",
+    "serve": "http-server html -a 127.0.0.1 -p 8080 -c-1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "http-server": "14.1.1",
+    "purescript": "0.15.17",
+    "spago": "1.0.6"
   },
   "author": "Chris Waterson <waterson@maubi.net>",
-  "license": "MIT"
+  "license": "MIT",
+  "allowScripts": {
+    "purescript@0.15.17": true
+  }
 }

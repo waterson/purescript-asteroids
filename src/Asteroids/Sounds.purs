@@ -1,29 +1,35 @@
-module Asteroids.Sounds where
+module Asteroids.Sounds
+  ( makeSounds
+  , resumeSounds
+  , startSounds
+  , playBufferedSound
+  ) where
 
-import Control.Bind
-import Control.Monad.Eff
-import Control.Monad.ST
+import Prelude
 
-import Data.Maybe
+import Asteroids.Types (Phase(..), Sounds, State)
+import Audio.WebAudio.AudioBufferSourceNode (defaultStartOptions, setBuffer, startBufferSource)
+import Audio.WebAudio.AudioParam (getValue, setValue, setValueAtTime)
+import Audio.WebAudio.BaseAudioContext (createBufferSource, createGain, createOscillator, currentTime, decodeAudioData, destination, newAudioContext, resume)
+import Audio.WebAudio.GainNode (gain)
+import Audio.WebAudio.Oscillator (OscillatorType(..), frequency, setOscillatorType, startOscillator)
+import Audio.WebAudio.Types (AudioBuffer, AudioContext, connect)
+import Data.Either (Either(..))
+import Data.Foldable (for_)
+import Data.HTTP.Method (Method(..))
+import Data.Maybe (Maybe(..))
+import Effect (Effect)
+import Effect.Ref (Ref)
+import Effect.Ref as Ref
+import Effect.Timer (setTimeout)
+import Web.Event.EventTarget (addEventListener, eventListener)
+import Web.XHR.EventTypes (load)
+import Web.XHR.ResponseType (arrayBuffer)
+import Web.XHR.XMLHttpRequest as XHR
 
-import Audio.WebAudio.Types
-import Audio.WebAudio.AudioContext
-import Audio.WebAudio.DestinationNode
-import Audio.WebAudio.OscillatorNode
-import Audio.WebAudio.GainNode
-import Audio.WebAudio.AudioParam
-import Audio.WebAudio.AudioBufferSourceNode
-
-import Data.DOM.Simple.Types
-import Data.DOM.Simple.Ajax
-import Data.DOM.Simple.Events
-import Data.DOM.Simple.Window
-
-import Asteroids.Types
-
-makeSounds :: forall eff. (Eff (wau :: WebAudio, dom :: DOM | eff) Sounds)
+makeSounds :: Effect Sounds
 makeSounds = do
-  context <- makeAudioContext
+  context <- newAudioContext
 
   beepOscillator <- createOscillator context
   setOscillatorType Square beepOscillator
@@ -40,83 +46,72 @@ makeSounds = do
 
   connect masterGain =<< destination context
 
-  return { context:         context
-         , beepOscillator:  beepOscillator
-         , beepGain:        beepGain
-         , shootBuffer:     (Nothing :: Maybe AudioBuffer)
-         , explosionBuffer: (Nothing :: Maybe AudioBuffer)
-         , masterGain:      masterGain
-         }
+  pure
+    { context
+    , beepOscillator
+    , beepGain
+    , shootBuffer: Nothing
+    , explosionBuffer: Nothing
+    , masterGain
+    }
 
-playBeep :: forall eff s. (STRef s State)
-         -> (Eff (st :: ST s, wau :: WebAudio, dom :: DOM | eff) Unit)
-playBeep st = do
-  state <- readSTRef st
+-- | Browsers keep audio suspended until the user interacts with the page, so
+-- | call this from an input handler. Calling it again does no harm.
+resumeSounds :: Sounds -> Effect Unit
+resumeSounds sounds = resume sounds.context
+
+-- | Sounds the heartbeat once a second while a ship is in play.
+playBeep :: Ref State -> Effect Unit
+playBeep ref = do
+  state <- Ref.read ref
   let s = state.sounds
 
-  freqParam <- frequency s.beepOscillator
-  f <- getValue freqParam
-  setValue (if f == 55 then 53 else 55) freqParam
+  pitch <- frequency s.beepOscillator
+  f <- getValue pitch
+  setValue (if f == 55.0 then 53.0 else 55.0) pitch
 
   case state.phase of
     Playing _ -> do
-        t <- currentTime s.context
-        gainParam <- gain s.beepGain
-        setValueAtTime 1.000 t gainParam
-        setValueAtTime 0.001 (t + 0.2) gainParam
-        return unit
+      t <- currentTime s.context
+      volume <- gain s.beepGain
+      _ <- setValueAtTime 1.0 t volume
+      _ <- setValueAtTime 0.0 (t + 0.2) volume
+      pure unit
+    _ -> pure unit
 
-    _ -> do return unit
+  void $ setTimeout 1000 (playBeep ref)
 
-  setTimeout globalWindow 1000 $ playBeep st
-  return unit
+-- | Loads the sound effects and starts the heartbeat.
+startSounds :: Ref State -> Effect Unit
+startSounds ref = do
+  { sounds } <- Ref.read ref
 
-startSounds :: forall eff s. (STRef s State)
-            -> (Eff (st :: ST s, wau :: WebAudio, dom :: DOM | eff) Unit)
+  loadAudioBuffer "shoot.wav" sounds.context \buffer ->
+    Ref.modify_ (_ { sounds { shootBuffer = Just buffer } }) ref
 
-startSounds st = do
-  state <- readSTRef st
+  loadAudioBuffer "explosion.wav" sounds.context \buffer ->
+    Ref.modify_ (_ { sounds { explosionBuffer = Just buffer } }) ref
 
-  loadAudioBuffer "shoot.wav" state.sounds.context (\buf -> do
-    modifySTRef st (\state -> state { sounds = state.sounds { shootBuffer = Just buf } })
-    return unit)
+  playBeep ref
 
-  loadAudioBuffer "explosion.wav" state.sounds.context (\buf -> do
-    modifySTRef st (\state -> state { sounds = state.sounds { explosionBuffer = Just buf } })
-    return unit)
+-- | Fetches and decodes a sound file. If that fails, we never call `cont`, and
+-- | the game carries on without the sound.
+loadAudioBuffer :: String -> AudioContext -> (AudioBuffer -> Effect Unit) -> Effect Unit
+loadAudioBuffer url context cont = do
+  request <- XHR.xmlHttpRequest arrayBuffer
+  listener <- eventListener \_ -> do
+    status <- XHR.status request
+    when (status == 200) do
+      body <- XHR.response request
+      for_ body \bytes -> decodeAudioData context bytes cont \_ -> pure unit
+  addEventListener load listener false (XHR.toEventTarget request)
+  XHR.open (Left GET) url request
+  XHR.send request
 
-  playBeep st
-
-loadAudioBuffer :: forall e f. String
-                -> AudioContext
-                -> (AudioBuffer -> (Eff (wau :: WebAudio | f) Unit))
-                -> (Eff (wau :: WebAudio, dom :: DOM | e) Unit)
-loadAudioBuffer url ctx cont = do
-  req <- makeXMLHttpRequest
-  open "GET" url req
-  setResponseType "arraybuffer" req
-  addProgressEventListener ProgressLoadEvent (decodeInto ctx req cont) req
-  send req
-
-decodeInto :: forall e f. AudioContext
-           -> XMLHttpRequest
-           -> (AudioBuffer -> (Eff (wau :: WebAudio | f) Unit))
-           -> DOMEvent
-           -> (Eff (wau :: WebAudio, dom :: DOM | e) Unit)
-
-decodeInto ctx req cont ev = do
-  audioData <- response req
-  decodeAudioData ctx audioData $ \res ->
-      case res of
-        Just buf -> cont buf
-        _        -> return unit
-
-playBufferedSound :: forall eff. Sounds -> Maybe AudioBuffer -> (Eff (wau :: WebAudio | eff) Unit)
-
-playBufferedSound sounds (Just buf) = do
-  node <- createBufferSource sounds.context
-  connect node sounds.masterGain
-  setBuffer buf node
-  startBufferSource 0 node
-
-playBufferedSound _ _ = return unit
+playBufferedSound :: Sounds -> Maybe AudioBuffer -> Effect Unit
+playBufferedSound sounds buffer =
+  for_ buffer \b -> do
+    node <- createBufferSource sounds.context
+    connect node sounds.masterGain
+    setBuffer b node
+    startBufferSource defaultStartOptions node
