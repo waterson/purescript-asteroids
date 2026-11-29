@@ -1,0 +1,40 @@
+package:
+  name: asteroids
+  dependencies:
+    - arrays
+    - canvas
+    - control
+    - effect
+    - either
+    - foldable-traversable
+    - http-methods
+    - integers
+    - js-timers
+    - maybe
+    - numbers
+    - prelude
+    - random
+    - refs
+    - strings
+    - tuples
+    - unfoldable
+    - web-events
+    - web-html
+    - web-uievents
+    - web-xhr
+    - webaudio
+workspace:
+  packageSet:
+    registry: 85.2.0
+  extraPackages:
+    webaudio:
+      git: https://github.com/newlandsvalley/purescript-webaudio.git
+      ref: b2cf7c19314613834762680acadf397173978efd
+      dependencies:
+        - aff
+        - arraybuffer
+        - arraybuffer-types
+        - effect
+        - maybe
+        - prelude
+        - web-events
